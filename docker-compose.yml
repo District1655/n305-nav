@@ -7,9 +7,13 @@ services:
     restart: unless-stopped
     ports:
       - "58081:80"
+      - "58443:443"
     volumes:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
       # 内网扫描网段（改成你自己局域网的网段）
       - SCAN_CIDR=192.168.1.0/24
+      # HTTPS 端口（容器内）及服务器证书覆盖的 IP/域名
+      - HTTPS_PORT=443
+      - CERT_SANS=192.168.1.10

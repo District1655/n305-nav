@@ -14,6 +14,9 @@
 - **单卡片编辑**：悬停卡片点击右上角 ✎，可修改名称、地址、描述、分组、颜色或删除
 - **长按拖动**：鼠标左键长按卡片约 0.4 秒后浮起，可同组排序或拖到其他分组；带平滑跟随、网格让位动画和松手吸附
 - **批量编辑**：右上角「编辑服务」可增删、排序全部服务
+- **HTTPS 自签证书**：内置本地根 CA，自动为导航页签发服务器证书，HTTP（58081）与 HTTPS（58443）双端口同时提供
+  - 页面右上角「🔒 证书」可下载根证书、修改证书覆盖的 IP/域名并重新签发（沿用同一根 CA，只需信任一次）
+  - 把根证书导入客户端「受信任的根证书颁发机构」后，访问 `https://<IP>:58443` 浏览器不再提示不安全
 
 ## 快速开始
 
@@ -35,7 +38,28 @@ SCAN_CIDR=192.168.1.0/24 bash start.sh
 | --- | --- | --- |
 | `SCAN_CIDR` | `192.168.1.0/24` | 内网扫描默认网段，也可在页面扫描弹窗里临时修改 |
 | `SCAN_PORTS` | 常见 Web 端口列表 | 逗号分隔，覆盖要扫描的端口 |
-| `PORT` | `80` | 容器内监听端口 |
+| `HTTPS_PORT` | `443` | 容器内 HTTPS 监听端口 |
+| `HTTPS_ENABLED` | `1` | 设为 `0` 关闭 HTTPS |
+| `CERT_SANS` | `localhost,127.0.0.1,主机名` | 服务器证书额外覆盖的 IP/域名，逗号分隔（如 `192.168.1.10,nav.lan`） |
+| `PORT` | `80` | 容器内 HTTP 监听端口 |
+
+## HTTPS 自签证书
+
+首次启动会在 `data/certs/` 生成：
+
+- `ca.crt` / `ca.key`：本地根 CA（10 年有效，**ca.key 不要外泄，data/ 已加入 .gitignore**）
+- `server.crt` / `server.key`：由根 CA 签发的服务器证书（825 天，SAN 来自 `CERT_SANS`）
+
+使用步骤：
+
+1. 打开导航页 → 右上角「🔒 证书」→「下载根证书」（或直接下载 `/api/cert/ca.crt`）
+2. 把根证书导入系统的受信任根证书：
+   - Windows：`certutil -addstore -user Root local-nav-root-ca.crt`
+   - macOS：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain local-nav-root-ca.crt`
+   - Android / iOS：在系统设置中安装 CA 证书
+3. 访问 `https://<服务器IP>:58443` 即不再报错
+
+需要覆盖新的 IP 或域名时，可在弹窗里改「证书覆盖的 IP / 域名」点重新签发，再 `docker restart nav` 生效；根 CA 不变，客户端无需重新信任。
 
 ## 扫描识别说明
 
@@ -61,3 +85,6 @@ Dockerfile / docker-compose.yml / start.sh
 | POST | `/api/services` | 保存服务清单 `{ "services": [...] }` |
 | POST | `/api/scan` | 扫描并自动合并 `{ "cidr": "192.168.1.0/24" }` |
 | GET | `/api/scan/info` | 默认扫描网段与端口 |
+| GET | `/api/cert` | 证书信息（SAN、有效期、根证书指纹） |
+| GET | `/api/cert/ca.crt` | 下载根证书 |
+| POST | `/api/cert/regenerate` | 按 `{ "sans": "ip,域名" }` 重新签发服务器证书 |

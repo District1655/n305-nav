@@ -55,7 +55,7 @@ body.dragging .svc:hover { transform: none; border-color: var(--border); }
 .svc-ghost { position: fixed; z-index: 999; pointer-events: none; margin: 0; left: 0; top: 0; background: var(--card); border-color: #3b82f6 !important; box-shadow: 0 4px 10px rgba(0,0,0,.3); transform: scale(.98); will-change: left, top; transition: transform .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s; }
 .svc-ghost.lifted { transform: rotate(1.5deg) scale(1.04); box-shadow: 0 14px 32px rgba(0,0,0,.55); }
 
-.btn { background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 5px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.btn { background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 5px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; }
 .btn:hover { border-color: #3b4356; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
@@ -114,6 +114,7 @@ body.dragging .svc:hover { transform: none; border-color: var(--border); }
   <div class="section-head">
     <div class="section-title">服务入口</div>
     <div class="section-actions">
+      <button class="btn" id="btn-cert" onclick="openCert()">🔒 证书</button>
       <button class="btn" id="btn-scan" onclick="openScanner()">🔍 扫描内网</button>
       <button class="btn" id="btn-edit" onclick="openEditor()">✎ 编辑服务</button>
     </div>
@@ -155,6 +156,21 @@ body.dragging .svc:hover { transform: none; border-color: var(--border); }
       <div class="right">
         <button class="btn" onclick="closeCardEditor()">取消</button>
         <button class="btn primary" onclick="saveCardEdit()">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 自签证书弹窗 -->
+<div class="modal-mask" id="cert-modal">
+  <div class="modal small" style="max-width:520px">
+    <div class="modal-head"><span>HTTPS 自签证书</span><span class="btn danger" style="border:none;font-size:18px" onclick="closeCert()">×</span></div>
+    <div class="modal-body" id="cert-body">加载中...</div>
+    <div class="modal-foot">
+      <a class="btn" id="cert-ca-link" href="/api/cert/ca.crt" download>⬇ 下载根证书</a>
+      <div class="right">
+        <button class="btn" onclick="closeCert()">关闭</button>
+        <button class="btn primary" onclick="regenCert()">重新签发</button>
       </div>
     </div>
   </div>
@@ -476,6 +492,40 @@ servicesEl.addEventListener("contextmenu", e => {
   if (e.target.closest(".svc")) e.preventDefault();
 });
 servicesEl.addEventListener("dragstart", e => { if (e.target.closest(".svc")) e.preventDefault(); });
+
+/* ---------- 自签证书 ---------- */
+async function openCert() {
+  $("cert-modal").classList.add("show");
+  $("cert-body").innerHTML = `<div class="scan-status"><div class="spinner"></div><span>读取证书信息...</span></div>`;
+  try {
+    const r = await fetch("/api/cert"); const d = await r.json();
+    $("cert-body").innerHTML = `
+      <div class="form-field"><label>HTTPS 访问地址</label><div style="font-size:13px">https://${esc(location.hostname)}:${esc(d.https_port || 443)}</div></div>
+      <div class="form-field"><label>证书覆盖的 IP / 域名（逗号或换行分隔）</label><input id="cert-sans" value="${esc((d.sans || []).join(", "))}" placeholder="192.168.1.10, nav.local"></div>
+      <div class="hint" style="margin-top:0">
+        证书有效期至：${esc(d.not_after || "-")}<br>
+        根证书指纹：<span style="word-break:break-all">${esc(d.ca_fingerprint || "-")}</span><br>
+        用法：先点左下角「下载根证书」并导入为受信任的根证书颁发机构，之后访问上面的 HTTPS 地址浏览器就不再提示不安全。重新签发后需重启容器（docker restart nav）生效。
+      </div>`;
+  } catch (e) {
+    $("cert-body").innerHTML = `<div class="scan-status" style="color:var(--red)">读取失败：${esc(e.message || e)}</div>`;
+  }
+}
+function closeCert() { $("cert-modal").classList.remove("show"); }
+async function regenCert() {
+  const el = $("cert-sans");
+  const sans = (el ? el.value : "").trim();
+  if (!sans) { alert("请填写 IP 或域名"); return; }
+  const r = await fetch("/api/cert/regenerate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sans }),
+  });
+  const d = await r.json();
+  if (d.ok) {
+    alert("已重新签发服务器证书：\n" + (d.sans || []).join(", ") + "\n\n重启容器后生效：docker restart nav");
+    openCert();
+  } else alert("签发失败: " + (d.error || "未知错误"));
+}
 
 /* ---------- 内网扫描 ---------- */
 let scanPortsHintLoaded = false;

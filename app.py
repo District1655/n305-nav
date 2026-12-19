@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""N305 Debian 导航页后端：系统状态 + 服务清单（可编辑）+ 内网服务扫描"""
+"""N305 Debian 导航页后端：系统状态 + 服务清单（可编辑）+ 内网服务扫描 + 自签证书"""
 import os
 import re
 import json
@@ -8,6 +8,8 @@ import ssl
 import socket
 import hashlib
 import ipaddress
+import threading
+import datetime
 import psutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
@@ -296,10 +298,214 @@ def api_scan():
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
+# ---------- 自签证书（本地根 CA + 服务器证书） ----------
+CERT_DIR = "/app/data/certs"
+CA_CERT = os.path.join(CERT_DIR, "ca.crt")
+CA_KEY = os.path.join(CERT_DIR, "ca.key")
+SRV_CERT = os.path.join(CERT_DIR, "server.crt")
+SRV_KEY = os.path.join(CERT_DIR, "server.key")
+CERT_INFO = os.path.join(CERT_DIR, "info.json")
+HTTPS_PORT = int(os.environ.get("HTTPS_PORT", "443"))
+HTTPS_ENABLED = os.environ.get("HTTPS_ENABLED", "1") != "0"
+
+def _parse_sans(items):
+    out = set()
+    for it in items:
+        it = str(it).strip()
+        if not it:
+            continue
+        try:
+            ipaddress.ip_address(it)
+            out.add(("ip", it))
+        except ValueError:
+            if re.match(r"^[A-Za-z0-9*.\-_]+$", it):
+                out.add(("dns", it))
+    return sorted(out, key=lambda x: (x[0], x[1]))
+
+def _default_sans():
+    items = ["localhost", "127.0.0.1", socket.gethostname()]
+    items += [s.strip() for s in os.environ.get("CERT_SANS", "").split(",") if s.strip()]
+    return _parse_sans(items)
+
+def _write_pem(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+    try:
+        os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+def _gen_ca():
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "Local Nav Root CA"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Local Nav"),
+    ])
+    now = datetime.datetime.utcnow()
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name).issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                                     key_encipherment=False, data_encipherment=False,
+                                     key_agreement=False, key_cert_sign=True, crl_sign=True,
+                                     encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    _write_pem(CA_KEY, key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    _write_pem(CA_CERT, cert.public_bytes(serialization.Encoding.PEM))
+    return cert, key
+
+def _gen_server(ca_cert, ca_key, sans):
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cn = next((v for t, v in sans if t == "dns" and v != "localhost"),
+              sans[0][1] if sans else "localhost")
+    subject = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, cn),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Local Nav"),
+    ])
+    san_list = [x509.DNSName(v) if t == "dns" else x509.IPAddress(ipaddress.ip_address(v))
+                for t, v in sans]
+    now = datetime.datetime.utcnow()
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject).issuer_name(ca_cert.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=825))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                                     key_encipherment=True, data_encipherment=False,
+                                     key_agreement=False, key_cert_sign=False, crl_sign=False,
+                                     encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                       critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    _write_pem(SRV_KEY, key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    _write_pem(SRV_CERT, cert.public_bytes(serialization.Encoding.PEM))
+    return cert
+
+def _load_key(path):
+    from cryptography.hazmat.primitives import serialization
+    with open(path, "rb") as f:
+        return serialization.load_pem_private_key(f.read(), password=None)
+
+def _cert_info():
+    from cryptography import x509
+    info = {"enabled": HTTPS_ENABLED, "https_port": HTTPS_PORT, "sans": [], "ca_fingerprint": ""}
+    try:
+        with open(CERT_INFO, encoding="utf-8") as f:
+            info.update(json.load(f))
+        with open(CA_CERT, "rb") as f:
+            ca = x509.load_pem_x509_certificate(f.read())
+        info["ca_fingerprint"] = ca.fingerprint(hashes_sha256()).hex(":")
+    except Exception:
+        pass
+    return info
+
+def hashes_sha256():
+    from cryptography.hazmat.primitives import hashes
+    return hashes.SHA256()
+
+def ensure_certs(sans=None):
+    """确保本地根 CA 和服务器证书存在；不存在则生成。返回 info"""
+    os.makedirs(CERT_DIR, exist_ok=True)
+    if not (os.path.exists(CA_CERT) and os.path.exists(CA_KEY)):
+        ca_cert, ca_key = _gen_ca()
+    else:
+        from cryptography import x509
+        with open(CA_CERT, "rb") as f:
+            ca_cert = x509.load_pem_x509_certificate(f.read())
+        ca_key = _load_key(CA_KEY)
+    explicit = bool(sans)
+    if not explicit:
+        if os.path.exists(CERT_INFO):
+            try:
+                with open(CERT_INFO, encoding="utf-8") as f:
+                    sans = _parse_sans(json.load(f).get("sans", []))
+            except Exception:
+                sans = None
+        sans = sans or _default_sans()
+    if explicit or not (os.path.exists(SRV_CERT) and os.path.exists(SRV_KEY)):
+        cert = _gen_server(ca_cert, ca_key, sans)
+        na = getattr(cert, "not_valid_after_utc", None)
+        na_str = na.replace(tzinfo=None).isoformat(timespec="seconds") if na else cert.not_valid_after.isoformat(timespec="seconds")
+        info = {
+            "sans": [v for t, v in sans],
+            "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "not_after": na_str,
+        }
+        with open(CERT_INFO, "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False, indent=2)
+    return _cert_info()
+
+@app.route("/api/cert")
+def api_cert():
+    return jsonify(_cert_info())
+
+@app.route("/api/cert/ca.crt")
+def api_cert_ca():
+    if not os.path.exists(CA_CERT):
+        return jsonify({"error": "CA 尚未生成"}), 404
+    return send_file(CA_CERT, mimetype="application/x-x509-ca-cert",
+                     as_attachment=True, download_name="local-nav-root-ca.crt")
+
+@app.route("/api/cert/regenerate", methods=["POST"])
+def api_cert_regenerate():
+    """按给定 SAN 列表重新签发服务器证书（沿用现有根 CA，客户端信任一次即可）"""
+    try:
+        data = request.get_json(silent=True) or {}
+        raw = data.get("sans", "")
+        items = raw if isinstance(raw, list) else re.split(r"[\s,;，；]+", str(raw))
+        sans = _parse_sans(items)
+        if not sans:
+            return jsonify({"ok": False, "error": "请填写至少一个 IP 或域名"}), 400
+        info = ensure_certs(sans)
+        info["ok"] = True
+        info["need_restart"] = True
+        return jsonify(info)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
 @app.route("/")
 def index():
     return send_file("static/index.html")
 
 if __name__ == "__main__":
+    try:
+        ensure_certs()
+    except Exception as e:
+        print("cert init failed:", e)
     port = int(os.environ.get("PORT", "80"))
-    app.run(host="0.0.0.0", port=port, threaded=True)
+    use_https = HTTPS_ENABLED and os.path.exists(SRV_CERT) and os.path.exists(SRV_KEY)
+    if use_https:
+        from werkzeug.serving import make_server
+        http_srv = make_server("0.0.0.0", port, app, threaded=True)
+        https_srv = make_server("0.0.0.0", HTTPS_PORT, app, threaded=True,
+                                ssl_context=(SRV_CERT, SRV_KEY))
+        threading.Thread(target=https_srv.serve_forever, daemon=True).start()
+        print(f"nav listening: http :{port}, https :{HTTPS_PORT}")
+        http_srv.serve_forever()
+    else:
+        app.run(host="0.0.0.0", port=port, threaded=True)
