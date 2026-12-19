@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>N305 导航</title>
+<style>
+:root {
+  --bg: #0f1115; --card: #1a1d24; --border: #262a33;
+  --text: #e5e7eb; --muted: #8b93a3; --green: #22c55e; --red: #ef4444;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; padding: 24px; }
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; }
+h1 { font-size: 20px; font-weight: 600; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+.badges { display: flex; gap: 8px; font-size: 12px; flex-wrap: wrap; }
+.badge { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 4px 12px; color: var(--muted); }
+.badge b { color: var(--text); font-weight: 600; }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.metric { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.metric .label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.metric .value { font-size: 22px; font-weight: 700; }
+.metric .value small { font-size: 12px; color: var(--muted); font-weight: 400; }
+.bar { height: 6px; background: #2a2f3a; border-radius: 3px; margin-top: 10px; overflow: hidden; }
+.bar > div { height: 100%; border-radius: 3px; transition: width .6s; }
+.bar.warn > div { background: var(--red); }
+.bar.ok > div { background: var(--green); }
+.bar.mid > div { background: #f59e0b; }
+
+.section { margin-bottom: 24px; }
+.section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }
+.section-title { font-size: 14px; color: var(--muted); letter-spacing: .5px; }
+.section-actions { display: flex; gap: 8px; }
+.group-block { margin-bottom: 18px; }
+.group-title { font-size: 13px; color: var(--muted); margin-bottom: 10px; padding-left: 8px; border-left: 3px solid #3b82f6; }
+.services-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.svc { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; transition: border-color .2s, transform .2s, opacity .15s; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.svc:hover { border-color: #3b4356; transform: translateY(-2px); }
+.svc-main { display: flex; gap: 12px; align-items: center; text-decoration: none; color: var(--text); min-width: 0; }
+.svc .icon { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #fff; flex-shrink: 0; }
+.svc-info { min-width: 0; }
+.svc .name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.svc .desc { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-edit { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--border); background: #11141a; color: var(--muted); font-size: 12px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s, color .15s, border-color .15s; display: flex; align-items: center; justify-content: center; z-index: 2; }
+.svc:hover .card-edit, .card-edit:focus { opacity: 1; }
+.card-edit:hover { color: var(--text); border-color: #3b4356; }
+/* 拖动状态 */
+.svc.holding { transform: scale(.96) !important; border-color: #3b82f655 !important; transition: transform .35s cubic-bezier(.2,.8,.2,1), border-color .35s; cursor: grabbing; }
+.svc.dragging { transform: none !important; background: rgba(59,130,246,.06); border-style: dashed; border-color: #3b82f655; }
+.svc.dragging > * { opacity: .18; }
+body.dragging .svc:hover { transform: none; border-color: var(--border); }
+.svc-ghost { position: fixed; z-index: 999; pointer-events: none; margin: 0; left: 0; top: 0; background: var(--card); border-color: #3b82f6 !important; box-shadow: 0 4px 10px rgba(0,0,0,.3); transform: scale(.98); will-change: left, top; transition: transform .16s cubic-bezier(.2,.8,.2,1), box-shadow .16s; }
+.svc-ghost.lifted { transform: rotate(1.5deg) scale(1.04); box-shadow: 0 14px 32px rgba(0,0,0,.55); }
+
+.btn { background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 5px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.btn:hover { border-color: #3b4356; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.btn.danger { color: var(--red); }
+.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
+.modal-mask.show { display: flex; }
+.modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 720px; max-height: 85vh; display: flex; flex-direction: column; }
+.modal.small { max-width: 440px; }
+.modal-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 600; }
+.modal-body { padding: 14px 18px; overflow-y: auto; flex: 1; }
+.svc-edit { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; background: #161922; }
+.svc-edit.dragging { opacity: .4; border-color: #3b82f6; }
+.drag-handle { cursor: grab; color: #565d6d; user-select: none; padding: 6px 3px; font-size: 14px; letter-spacing: -2px; line-height: 1; }
+.drag-handle:active { cursor: grabbing; }
+.svc-edit-body { flex: 1; min-width: 0; }
+.svc-edit .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+.svc-edit .row3 { display: grid; grid-template-columns: 1fr 56px; gap: 10px; }
+.svc-edit input, .form-field input { width: 100%; background: #0f1115; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 7px 10px; font-size: 13px; outline: none; }
+.svc-edit input:focus, .form-field input:focus { border-color: #2563eb; }
+.svc-edit label, .form-field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.form-field { margin-bottom: 12px; }
+.modal-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; }
+.modal-foot .right { display: flex; gap: 10px; }
+.hint { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.6; }
+.color-row { display: flex; gap: 8px; align-items: center; }
+.color-row input[type=color] { width: 40px; height: 32px; padding: 2px; background: #0f1115; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.scan-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.scan-row input { flex: 1; background: #0f1115; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 8px 10px; font-size: 13px; outline: none; }
+.scan-row input:focus { border-color: #2563eb; }
+.scan-status { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; padding: 10px 0; }
+.scan-result-list { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.scan-item { display: flex; gap: 10px; align-items: center; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: #161922; font-size: 13px; }
+.scan-item .sw { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.scan-item .si-name { font-weight: 600; }
+.scan-item .si-url { color: var(--muted); font-size: 12px; word-break: break-all; }
+.scan-item.is-new { border-color: #2563eb55; }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; margin-left: auto; }
+.tag.new { color: #22c55e; border-color: #22c55e55; }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: #3b82f6; border-radius: 50%; animation: spin .8s linear infinite; flex-shrink: 0; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 640px) { body { padding: 14px; } .svc-edit .row, .svc-edit .row3 { grid-template-columns: 1fr; } .card-edit { opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>N305 导航</h1>
+    <div class="sub" id="hostinfo">加载中...</div>
+  </div>
+  <div class="badges" id="badges"></div>
+</div>
+
+<div class="metrics" id="metrics"></div>
+
+<div class="section">
+  <div class="section-head">
+    <div class="section-title">服务入口</div>
+    <div class="section-actions">
+      <button class="btn" id="btn-scan" onclick="openScanner()">🔍 扫描内网</button>
+      <button class="btn" id="btn-edit" onclick="openEditor()">✎ 编辑服务</button>
+    </div>
+  </div>
+  <div class="services" id="services"></div>
+  <div class="hint">提示：悬停卡片点击右上角 ✎ 可单独编辑；左键长按卡片约半秒后拖动，可调整位置或移动到其他分组。</div>
+</div>
+
+<!-- 服务编辑弹窗 -->
+<div class="modal-mask" id="editor">
+  <div class="modal">
+    <div class="modal-head"><span>编辑服务入口</span><span class="btn danger" style="border:none;font-size:18px" onclick="closeEditor()">×</span></div>
+    <div class="modal-body" id="editor-body"></div>
+    <div class="modal-foot">
+      <button class="btn" onclick="addSvcRow()">+ 添加服务</button>
+      <div class="right">
+        <button class="btn" onclick="closeEditor()">取消</button>
+        <button class="btn primary" onclick="saveServices()">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 单卡片编辑弹窗 -->
+<div class="modal-mask" id="card-modal">
+  <div class="modal small">
+    <div class="modal-head"><span>编辑卡片</span><span class="btn danger" style="border:none;font-size:18px" onclick="closeCardEditor()">×</span></div>
+    <div class="modal-body">
+      <div class="form-field"><label>名称</label><input id="ce-name" placeholder="如: 宝塔面板"></div>
+      <div class="form-field"><label>地址</label><input id="ce-url" placeholder="http://192.168.1.10:8080"></div>
+      <div class="form-field"><label>描述</label><input id="ce-desc" placeholder="选填"></div>
+      <div class="form-field"><label>分组</label><input id="ce-group" placeholder="如: 媒体 / 工具 / 管理"></div>
+      <div class="form-field"><label>颜色</label>
+        <div class="color-row"><input type="color" id="ce-color" value="#3b82f6"><input id="ce-color-text" placeholder="#3b82f6"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn danger" onclick="deleteCard()">删除卡片</button>
+      <div class="right">
+        <button class="btn" onclick="closeCardEditor()">取消</button>
+        <button class="btn primary" onclick="saveCardEdit()">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 内网扫描弹窗 -->
+<div class="modal-mask" id="scanner">
+  <div class="modal">
+    <div class="modal-head"><span>扫描内网服务</span><span class="btn danger" style="border:none;font-size:18px" onclick="closeScanner()">×</span></div>
+    <div class="modal-body">
+      <div class="scan-row">
+        <input id="scan-cidr" placeholder="192.168.1.0/24">
+        <button class="btn primary" id="scan-start" onclick="startScan()">开始扫描</button>
+      </div>
+      <div class="hint" id="scan-ports-hint"></div>
+      <div id="scan-output"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" style="margin:0">扫描到的 HTTP/HTTPS 服务会自动添加到「自动发现」分组（已存在的自动跳过）</span>
+      <div class="right"><button class="btn" onclick="closeScanner()">关闭</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmtUptime = (s) => {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d > 0 ? `${d}天 ${h}小时 ${m}分` : `${h}小时 ${m}分`;
+};
+const barClass = (p) => p >= 85 ? "warn" : p >= 60 ? "mid" : "ok";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function loadSystem() {
+  try {
+    const r = await fetch("/api/system"); const d = await r.json();
+    $("hostinfo").textContent = `${d.hostname} · 运行 ${fmtUptime(d.uptime)}`;
+    $("badges").innerHTML = `负载 1/5/15 分: <b>${d.load[0]}</b> / <b>${d.load[1]}</b> / <b>${d.load[2]}</b>`;
+    const gb = (n) => (n / 1024 / 1024 / 1024).toFixed(1);
+    const cards = [
+      { label: "CPU", value: `${d.cpu}%`, extra: `${d.cpu_cores} 核`, pct: d.cpu },
+      { label: "内存", value: `${gb(d.mem.used)}G`, extra: `/ ${gb(d.mem.total)}G`, pct: d.mem.percent },
+      { label: "磁盘", value: `${gb(d.disk.used)}G`, extra: `/ ${gb(d.disk.total)}G (${d.disk.percent}%)`, pct: d.disk.percent },
+    ];
+    $("metrics").innerHTML = cards.map(c => `
+      <div class="metric"><div class="label">${c.label}</div>
+        <div class="value">${c.value} <small>${c.extra}</small></div>
+        <div class="bar ${barClass(c.pct)}"><div style="width:${Math.min(c.pct,100)}%"></div></div>
+      </div>`).join("");
+  } catch (e) { /* 忽略临时刷新失败 */ }
+}
+
+let currentServices = [];
+
+function renderServices(svcs) {
+  currentServices = svcs;
+  const groups = new Map();
+  svcs.forEach((s, i) => {
+    const g = (s.group || "其他").trim() || "其他";
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ s, i });
+  });
+  $("services").innerHTML = [...groups.entries()].map(([g, list]) => `
+    <div class="group-block" data-group="${esc(g)}">
+      <div class="group-title">${esc(g)}</div>
+      <div class="services-grid">${list.map(({ s, i }) => `
+        <div class="svc" data-idx="${i}">
+          <a class="svc-main" href="${esc(s.url)}" target="_blank" draggable="false">
+            <div class="icon" style="background:${esc(s.color || "#3b82f6")}">${esc((s.name || "?")[0])}</div>
+            <div class="svc-info"><div class="name">${esc(s.name)}</div><div class="desc">${esc(s.desc || "")}</div></div>
+          </a>
+          <button class="card-edit" title="编辑" onclick="openCardEditor(event, ${i})">✎</button>
+        </div>`).join("")}
+      </div>
+    </div>`).join("");
+}
+
+async function loadServices() {
+  const r = await fetch("/api/services"); const d = await r.json();
+  renderServices(d.services || []);
+}
+
+async function postServices(list) {
+  const r = await fetch("/api/services", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ services: list }),
+  });
+  return r.json();
+}
+
+/* ---------- 单卡片编辑 ---------- */
+let editingIdx = -1;
+function openCardEditor(ev, idx) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  const s = currentServices[idx];
+  if (!s) return;
+  editingIdx = idx;
+  $("ce-name").value = s.name || "";
+  $("ce-url").value = s.url || "";
+  $("ce-desc").value = s.desc || "";
+  $("ce-group").value = s.group || "其他";
+  const color = /^#[0-9a-fA-F]{6}$/.test(s.color || "") ? s.color : "#3b82f6";
+  $("ce-color").value = color;
+  $("ce-color-text").value = s.color || color;
+  $("card-modal").classList.add("show");
+}
+function closeCardEditor() { $("card-modal").classList.remove("show"); editingIdx = -1; }
+$("ce-color").addEventListener("input", e => { $("ce-color-text").value = e.target.value; });
+$("ce-color-text").addEventListener("input", e => {
+  if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) $("ce-color").value = e.target.value;
+});
+async function saveCardEdit() {
+  const s = currentServices[editingIdx];
+  if (!s) return;
+  const name = $("ce-name").value.trim();
+  const url = $("ce-url").value.trim();
+  if (!name || !/^https?:\/\//.test(url)) { alert("名称不能为空，地址需以 http:// 或 https:// 开头"); return; }
+  s.name = name; s.url = url;
+  s.desc = $("ce-desc").value.trim();
+  s.group = $("ce-group").value.trim() || "其他";
+  s.color = ($("ce-color-text").value.trim() || $("ce-color").value || "#3b82f6");
+  const d = await postServices(currentServices);
+  if (d.saved) { closeCardEditor(); loadServices(); }
+  else alert("保存失败: " + (d.error || "未知错误"));
+}
+async function deleteCard() {
+  const s = currentServices[editingIdx];
+  if (!s) return;
+  if (!confirm(`确定删除「${s.name}」吗？`)) return;
+  currentServices.splice(editingIdx, 1);
+  const d = await postServices(currentServices);
+  if (d.saved) { closeCardEditor(); loadServices(); }
+  else alert("删除失败: " + (d.error || "未知错误"));
+}
+
+/* ---------- 长按拖动卡片 ---------- */
+let hold = null;
+let justDragged = false;
+const servicesEl = $("services");
+
+function cancelHold() {
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  if (hold.ghost) hold.ghost.remove();
+  if (hold.card) hold.card.classList.remove("dragging", "holding");
+  document.body.classList.remove("dragging");
+  hold = null;
+}
+
+function activateDrag() {
+  if (!hold) return;
+  const card = hold.card;
+  const rect = card.getBoundingClientRect();
+  hold.active = true;
+  hold.rect = rect;
+  hold.px = hold.x; hold.py = hold.y;
+  hold.curX = rect.left; hold.curY = rect.top;
+  hold.releasing = false;
+  card.classList.remove("holding");
+  card.classList.add("dragging");
+  document.body.classList.add("dragging");
+  try { navigator.vibrate && navigator.vibrate(12); } catch (e) {}
+  const ghost = card.cloneNode(true);
+  ghost.classList.remove("dragging", "holding");
+  ghost.classList.add("svc-ghost");
+  ghost.style.width = rect.width + "px";
+  ghost.style.height = rect.height + "px";
+  ghost.style.left = rect.left + "px";
+  ghost.style.top = rect.top + "px";
+  document.body.appendChild(ghost);
+  hold.ghost = ghost;
+  requestAnimationFrame(() => ghost.classList.add("lifted"));
+  // 平滑跟随指针
+  const loop = () => {
+    if (!hold || hold.ghost !== ghost || hold.releasing) return;
+    hold.curX += (hold.px - hold.offsetX - hold.curX) * 0.55;
+    hold.curY += (hold.py - hold.offsetY - hold.curY) * 0.55;
+    ghost.style.left = hold.curX + "px";
+    ghost.style.top = hold.curY + "px";
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+// 网格让位：记录旧位置 → 变更 DOM → 对移动中的卡片做 FLIP 补间
+function withFlip(fn) {
+  const card = hold.card;
+  const els = [...document.querySelectorAll("#services .svc")].filter(el => el !== card);
+  els.forEach(el => el.getAnimations().forEach(a => a.cancel()));
+  const before = new Map(els.map(el => [el, el.getBoundingClientRect()]));
+  fn();
+  els.forEach(el => {
+    const a = before.get(el), b = el.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      el.animate([
+        { transform: `translate(${dx}px, ${dy}px)` },
+        { transform: "translate(0, 0)" }
+      ], { duration: 200, easing: "cubic-bezier(.22,.8,.28,1)" });
+    }
+  });
+}
+
+function reorderAt(x, y) {
+  const card = hold.card;
+  const under = document.elementFromPoint(x, y);
+  if (!under) return;
+  const target = under.closest(".svc:not(.svc-ghost)");
+  if (target === card) return;
+  if (target) {
+    const r = target.getBoundingClientRect();
+    const before = x < r.left + r.width / 2;
+    const ref = before ? target : target.nextSibling;
+    if (ref === card) return;
+    if (card.parentElement === target.parentElement && card.nextSibling === ref) return;
+    withFlip(() => target.parentElement.insertBefore(card, ref));
+    return;
+  }
+  const grid = under.closest(".services-grid");
+  if (!grid) return;
+  // 落在网格空白处：按距离最近的卡片决定前后
+  const cards = [...grid.querySelectorAll(".svc")].filter(el => el !== card && !el.classList.contains("svc-ghost"));
+  if (!cards.length) {
+    if (card.parentElement !== grid) withFlip(() => grid.appendChild(card));
+    return;
+  }
+  let best = null, bestD = Infinity;
+  for (const el of cards) {
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+    if (d < bestD) { bestD = d; best = el; }
+  }
+  if (!best) return;
+  const r = best.getBoundingClientRect();
+  const horizontal = x < r.left - 2 || x > r.right + 2;
+  const after = horizontal ? x > r.left + r.width / 2 : y > r.top + r.height / 2;
+  const ref = after ? best.nextSibling : best;
+  if (ref === card && card.parentElement === best.parentElement) return;
+  withFlip(() => best.parentElement.insertBefore(card, ref));
+}
+
+function finishDrag() {
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  const { card, ghost } = hold;
+  hold.releasing = true;
+  // 按当前 DOM 顺序重建服务数组，并把分组更新为目标网格所在分组
+  const out = [];
+  document.querySelectorAll("#services .group-block").forEach(block => {
+    const g = block.dataset.group || "其他";
+    block.querySelectorAll(".svc").forEach(el => {
+      const s = currentServices[Number(el.dataset.idx)];
+      if (s) out.push({ ...s, group: g });
+    });
+  });
+  const finalize = async () => {
+    if (ghost) ghost.remove();
+    card.classList.remove("dragging", "holding");
+    document.body.classList.remove("dragging");
+    hold = null;
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 150);
+    if (out.length !== currentServices.length) { loadServices(); return; }
+    renderServices(out);   // 先本地落位，避免闪屏
+    const d = await postServices(out);
+    if (!d.saved) { alert("保存顺序失败: " + (d.error || "未知错误")); loadServices(); }
+  };
+  if (ghost) {
+    // 松手：ghost 吸附回落到位
+    const rect = card.getBoundingClientRect();
+    ghost.style.transition = "left .18s cubic-bezier(.2,.8,.2,1), top .18s cubic-bezier(.2,.8,.2,1), transform .18s cubic-bezier(.2,.8,.2,1), box-shadow .18s";
+    ghost.classList.remove("lifted");
+    ghost.style.left = rect.left + "px";
+    ghost.style.top = rect.top + "px";
+    setTimeout(finalize, 180);
+  } else {
+    finalize();
+  }
+}
+
+servicesEl.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  if (e.target.closest(".card-edit")) return;
+  const card = e.target.closest(".svc");
+  if (!card || card.classList.contains("svc-ghost")) return;
+  const rect = card.getBoundingClientRect();
+  card.classList.add("holding");
+  hold = {
+    card, x: e.clientX, y: e.clientY,
+    offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top,
+    timer: setTimeout(activateDrag, 380), active: false,
+  };
+});
+document.addEventListener("pointermove", e => {
+  if (!hold) return;
+  if (!hold.active) {
+    if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 8) cancelHold();
+    return;
+  }
+  if (hold.releasing) return;
+  e.preventDefault();
+  hold.px = e.clientX; hold.py = e.clientY;
+  reorderAt(e.clientX, e.clientY);
+});
+document.addEventListener("pointerup", () => {
+  if (!hold) return;
+  if (hold.active) finishDrag(); else cancelHold();
+});
+document.addEventListener("pointercancel", () => {
+  if (!hold) return;
+  if (hold.active) finishDrag(); else cancelHold();
+});
+servicesEl.addEventListener("click", e => {
+  if (justDragged) { e.preventDefault(); e.stopPropagation(); justDragged = false; }
+}, true);
+servicesEl.addEventListener("contextmenu", e => {
+  // 长按卡片时避免弹出浏览器右键/链接菜单
+  if (e.target.closest(".svc")) e.preventDefault();
+});
+servicesEl.addEventListener("dragstart", e => { if (e.target.closest(".svc")) e.preventDefault(); });
+
+/* ---------- 内网扫描 ---------- */
+let scanPortsHintLoaded = false;
+async function openScanner() {
+  $("scanner").classList.add("show");
+  $("scan-output").innerHTML = "";
+  if (!scanPortsHintLoaded) {
+    try {
+      const r = await fetch("/api/scan/info"); const d = await r.json();
+      if (!$("scan-cidr").value) $("scan-cidr").value = d.cidr || "192.168.1.0/24";
+      $("scan-ports-hint").textContent = `扫描端口：${(d.ports || []).join(", ")}`;
+      scanPortsHintLoaded = true;
+    } catch (e) {}
+  }
+}
+function closeScanner() { $("scanner").classList.remove("show"); }
+async function startScan() {
+  const cidr = $("scan-cidr").value.trim() || "192.168.1.0/24";
+  const btn = $("scan-start");
+  btn.disabled = true;
+  $("scan-output").innerHTML = `<div class="scan-status"><div class="spinner"></div><span>正在扫描 ${esc(cidr)} 的常见端口，请稍候（通常 10~30 秒）...</span></div>`;
+  try {
+    const r = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cidr }),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      $("scan-output").innerHTML = `<div class="scan-status" style="color:var(--red)">扫描失败：${esc(d.error || "未知错误")}</div>`;
+      return;
+    }
+    const added = d.added || [];
+    let html = `<div class="scan-status"><span>扫描完成：发现 <b style="color:var(--text)">${d.found}</b> 个服务，新增 <b style="color:var(--green)">${added.length}</b> 个，已存在跳过 ${d.skipped || 0} 个（耗时 ${d.elapsed}s）</span></div>`;
+    if (added.length) {
+      html += `<div class="scan-result-list">` + added.map(s => `
+        <div class="scan-item is-new">
+          <span class="sw" style="background:${esc(s.color || "#3b82f6")}"></span>
+          <div style="min-width:0"><div class="si-name">${esc(s.name)}</div><div class="si-url">${esc(s.url)}</div></div>
+          <span class="tag new">已自动添加</span>
+        </div>`).join("") + `</div>`;
+      loadServices();
+    } else {
+      html += `<div class="hint">没有发现新的内网 Web 服务。</div>`;
+    }
+    $("scan-output").innerHTML = html;
+  } catch (e) {
+    $("scan-output").innerHTML = `<div class="scan-status" style="color:var(--red)">扫描请求失败：${esc(e.message || e)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------- 批量编辑弹窗（保留原功能） ---------- */
+let svcDraft = [];
+let dragIdx = null;
+function svcRow(s, i) {
+  return `
+  <div class="svc-edit" data-i="${i}" draggable="true">
+    <span class="drag-handle" title="按住拖动排序">⋮⋮</span>
+    <div class="svc-edit-body">
+      <div class="row">
+        <div><label>名称</label><input class="f-name" value="${esc(s.name)}" placeholder="如: 宝塔面板"></div>
+        <div><label>地址</label><input class="f-url" value="${esc(s.url)}" placeholder="http://192.168.1.10:8080"></div>
+      </div>
+      <div class="row">
+        <div><label>描述</label><input class="f-desc" value="${esc(s.desc || "")}" placeholder="选填"></div>
+        <div><label>分组</label><input class="f-group" value="${esc(s.group || "其他")}" placeholder="如: 媒体 / 工具 / 管理"></div>
+      </div>
+      <div class="row3">
+        <div><label>颜色</label><input class="f-color" value="${esc(s.color || "#3b82f6")}" placeholder="#3b82f6"></div>
+        <div style="align-self:end"><button class="btn danger" onclick="delSvcRow(this)">删除</button></div>
+      </div>
+    </div>
+  </div>`;
+}
+function renderEditor() {
+  $("editor-body").innerHTML = svcDraft.map((s, i) => svcRow(s, i)).join("") ||
+    `<div class="hint">还没有服务，点下方"添加服务"开始。</div>`;
+}
+function openEditor() {
+  fetch("/api/services").then(r => r.json()).then(d => {
+    svcDraft = (d.services || []).map(s => ({ ...s }));
+    renderEditor();
+    $("editor").classList.add("show");
+  });
+}
+function closeEditor() { $("editor").classList.remove("show"); }
+function addSvcRow() { svcDraft.push({ name: "", url: "", desc: "", group: "其他", color: "#3b82f6" }); renderEditor(); }
+function delSvcRow(btn) {
+  const box = btn.closest(".svc-edit");
+  const i = Number(box.dataset.i);
+  svcDraft.splice(i, 1);
+  renderEditor();
+}
+async function saveServices() {
+  const rows = document.querySelectorAll("#editor-body .svc-edit");
+  const out = [];
+  rows.forEach(box => {
+    const name = box.querySelector(".f-name").value.trim();
+    const url = box.querySelector(".f-url").value.trim();
+    if (!name || !url) return;
+    out.push({
+      name, url,
+      desc: box.querySelector(".f-desc").value.trim(),
+      group: box.querySelector(".f-group").value.trim() || "其他",
+      color: box.querySelector(".f-color").value.trim() || "#3b82f6",
+    });
+  });
+  const d = await postServices(out);
+  if (d.saved) { closeEditor(); loadServices(); }
+  else alert("保存失败: " + (d.error || "未知错误"));
+}
+
+loadSystem(); loadServices();
+setInterval(loadSystem, 5000);
+
+// 拖拽排序（事件委托到 editor-body，重绘后无需重绑）
+const editorBody = $("editor-body");
+editorBody.addEventListener("dragstart", (e) => {
+  const box = e.target.closest(".svc-edit");
+  if (!box || e.target.closest("input, button")) return;
+  dragIdx = Number(box.dataset.i);
+  box.classList.add("dragging");
+  e.dataTransfer.effectAllowed = "move";
+});
+editorBody.addEventListener("dragend", (e) => {
+  document.querySelectorAll("#editor-body .svc-edit").forEach(el => el.classList.remove("dragging"));
+  dragIdx = null;
+});
+editorBody.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  if (dragIdx == null) return;
+  const box = e.target.closest(".svc-edit");
+  if (!box) return;
+  const toIdx = Number(box.dataset.i);
+  if (toIdx === dragIdx) return;
+  const rows = [...document.querySelectorAll("#editor-body .svc-edit")];
+  const draggedEl = rows[dragIdx];
+  if (!draggedEl) return;
+  // 同步数组
+  const [moved] = svcDraft.splice(dragIdx, 1);
+  svcDraft.splice(toIdx, 0, moved);
+  // 同步 DOM 位置
+  if (dragIdx < toIdx) box.after(draggedEl); else box.before(draggedEl);
+  // 重新编号
+  [...document.querySelectorAll("#editor-body .svc-edit")].forEach((el, i) => el.dataset.i = i);
+  dragIdx = toIdx;
+});
+</script>
+</body>
+</html>
